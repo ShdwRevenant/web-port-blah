@@ -6,16 +6,20 @@
   <link rel="shortcut icon" href="TemplateData/favicon.ico">
   <link rel="stylesheet" href="TemplateData/style.css">
 </head>
+
 <body>
 <div id="unity-container" class="unity-desktop">
   <canvas id="unity-canvas" width="960" height="600"></canvas>
+
   <div id="unity-loading-bar">
     <div id="unity-logo"></div>
     <div id="unity-progress-bar-empty">
       <div id="unity-progress-bar-full"></div>
     </div>
   </div>
+
   <div id="unity-warning"></div>
+
   <div id="unity-footer">
     <div id="unity-webgl-logo"></div>
     <div id="unity-fullscreen-button"></div>
@@ -24,87 +28,122 @@
 </div>
 
 <script>
-const container = document.querySelector("#unity-container");
 const canvas = document.querySelector("#unity-canvas");
 const loadingBar = document.querySelector("#unity-loading-bar");
 const progressBarFull = document.querySelector("#unity-progress-bar-full");
 const fullscreenButton = document.querySelector("#unity-fullscreen-button");
 const warningBanner = document.querySelector("#unity-warning");
 
+// Show messages
 function unityShowBanner(msg, type) {
-  const div = document.createElement('div');
+  const div = document.createElement("div");
   div.innerHTML = msg;
+  div.style.padding = "10px";
+  div.style.margin = "5px";
+  div.style.background = type === "error" ? "red" : "yellow";
   warningBanner.appendChild(div);
-  div.style.background = type === 'error' ? 'red' : 'yellow';
-  div.style.padding = '10px';
-  if (type !== 'error') setTimeout(() => warningBanner.removeChild(div), 5000);
+
+  if (type !== "error") {
+    setTimeout(() => div.remove(), 5000);
+  }
 }
 
-// Folder with your GitHub files
-const buildUrl = "Build"; // change if needed
+// 🔥 CHANGE THIS if your folder is named differently
+const buildUrl = "./Build";
+
+// File names (must match your files EXACTLY)
 const loaderUrl = buildUrl + "/newfolder.loader.js";
 const frameworkUrl = buildUrl + "/newfolder.framework.js";
 
-// List all .data parts in order
+// Your split files
 const dataParts = [
   buildUrl + "/newfolder.data.part3.part1",
   buildUrl + "/newfolder.data.part3.part2",
   buildUrl + "/newfolder.data.part3.part3"
 ];
 
-// List all .wasm parts in order
 const wasmParts = [
   buildUrl + "/newfolder.wasm.part1",
   buildUrl + "/newfolder.wasm.part2",
   buildUrl + "/newfolder.wasm.part3"
 ];
 
-// Fetch and combine parts
+// Combine split files
 async function fetchParts(parts) {
   const buffers = [];
+
   for (let i = 0; i < parts.length; i++) {
-    unityShowBanner(`Loading part ${i+1}/${parts.length}...`, 'warning');
+    unityShowBanner(`Loading part ${i+1}/${parts.length}`, "warning");
+
     const res = await fetch(parts[i]);
-    if (!res.ok) throw new Error(`Failed to fetch ${parts[i]}`);
+    if (!res.ok) {
+      throw new Error("Missing file: " + parts[i]);
+    }
+
     buffers.push(await res.arrayBuffer());
   }
-  // Combine all buffers
+
   const totalLength = buffers.reduce((sum, b) => sum + b.byteLength, 0);
   const combined = new Uint8Array(totalLength);
+
   let offset = 0;
   for (const buf of buffers) {
     combined.set(new Uint8Array(buf), offset);
     offset += buf.byteLength;
   }
+
   return combined.buffer;
 }
 
 // Load Unity
 async function loadUnity() {
-  const [dataBuffer, wasmBuffer] = await Promise.all([
-    fetchParts(dataParts),
-    fetchParts(wasmParts)
-  ]);
+  try {
+    const [dataBuffer, wasmBuffer] = await Promise.all([
+      fetchParts(dataParts),
+      fetchParts(wasmParts)
+    ]);
 
-  const script = document.createElement("script");
-  script.src = loaderUrl;
-  script.onload = () => {
-    createUnityInstance(canvas, {
-      data: dataBuffer,
-      frameworkUrl: frameworkUrl,
-      code: wasmBuffer,
-      streamingAssetsUrl: "StreamingAssets",
-      companyName: "SBB Studio",
-      productName: "PoppyPlaytime",
-      productVersion: "0.1",
-      showBanner: unityShowBanner
-    }, (progress) => {
-      progressBarFull.style.width = 100 * progress + "%";
-    }).then((unityInstance) => {
-      loadingBar.style.display = "none";
-      fullscreenButton.onclick = () => unityInstance.SetFullscreen(1);
-    }).catch(err => {
-      unityShowBanner(err.message, 'error');
+    const script = document.createElement("script");
+    script.src = loaderUrl;
+
+    script.onload = () => {
+      createUnityInstance(canvas, {
+        data: dataBuffer,
+        frameworkUrl: frameworkUrl,
+        code: wasmBuffer,
+        streamingAssetsUrl: buildUrl + "/StreamingAssets",
+        companyName: "SBB Studio",
+        productName: "PoppyPlaytime",
+        productVersion: "0.1",
+        showBanner: unityShowBanner
+      }, (progress) => {
+        progressBarFull.style.width = (progress * 100) + "%";
+      }).then((unityInstance) => {
+        loadingBar.style.display = "none";
+        fullscreenButton.onclick = () => unityInstance.SetFullscreen(1);
+      }).catch((err) => {
+        unityShowBanner(err.message, "error");
+      });
+    };
+
+    script.onerror = () => {
+      unityShowBanner("Failed to load loader script", "error");
+    };
+
+    document.body.appendChild(script);
+
+  } catch (err) {
+    unityShowBanner(err.message, "error");
+  }
+}
+
+// Start
+loadingBar.style.display = "block";
+loadUnity();
+</script>
+
+</body>
+</html>      unityShowBanner(err.message, 'error');
     });
   };
   document.body.appendChild(script);
