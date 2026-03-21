@@ -1,110 +1,241 @@
 <!DOCTYPE html>
 <html lang="en-us">
-<head>
-  <meta charset="utf-8">
-  <title>Unity WebGL Player | PoppyPlaytime</title>
-  <link rel="shortcut icon" href="TemplateData/favicon.ico">
-  <link rel="stylesheet" href="TemplateData/style.css">
-</head>
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <title>PoppyPlaytime</title>
+    <link rel="shortcut icon" href="TemplateData/favicon.ico">
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
 
-<body>
-<div id="unity-container" class="unity-desktop">
-  <canvas id="unity-canvas" width="960" height="600"></canvas>
+      body {
+        background: #000;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        font-family: 'Segoe UI', sans-serif;
+      }
 
-  <div id="unity-loading-bar">
-    <div id="unity-logo"></div>
-    <div id="unity-progress-bar-empty">
-      <div id="unity-progress-bar-full"></div>
+      #unity-container {
+        position: fixed;
+        inset: 0;
+      }
+
+      #unity-canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        background: #000;
+      }
+
+      #loading-overlay {
+        position: absolute;
+        inset: 0;
+        background: #0a0a0a;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        gap: 24px;
+        z-index: 10;
+        transition: opacity 0.6s ease;
+      }
+
+      #loading-overlay.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      #loading-title {
+        color: #fff;
+        font-size: 22px;
+        font-weight: 300;
+        letter-spacing: 0.15em;
+        text-transform: uppercase;
+        opacity: 0.85;
+      }
+
+      #loading-status {
+        color: #aaa;
+        font-size: 13px;
+        letter-spacing: 0.08em;
+        min-height: 18px;
+      }
+
+      #progress-track {
+        width: 320px;
+        height: 3px;
+        background: #222;
+        border-radius: 2px;
+        overflow: hidden;
+      }
+
+      #progress-fill {
+        height: 100%;
+        width: 0%;
+        background: linear-gradient(90deg, #c0392b, #e74c3c);
+        border-radius: 2px;
+        transition: width 0.15s ease;
+      }
+
+      #unity-warning {
+        position: absolute;
+        top: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 20;
+      }
+
+      #fullscreen-btn {
+        position: absolute;
+        bottom: 10px;
+        right: 10px;
+        background: rgba(255,255,255,0.08);
+        border: 1px solid rgba(255,255,255,0.15);
+        color: #ccc;
+        padding: 5px 10px;
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        cursor: pointer;
+        border-radius: 3px;
+        transition: background 0.2s;
+        z-index: 5;
+      }
+
+      #fullscreen-btn:hover { background: rgba(255,255,255,0.15); }
+    </style>
+  </head>
+  <body>
+    <div id="unity-container">
+      <canvas id="unity-canvas"></canvas>
+
+      <div id="loading-overlay">
+        <div id="loading-title">PoppyPlaytime</div>
+        <div id="progress-track"><div id="progress-fill"></div></div>
+        <div id="loading-status">Initializing…</div>
+      </div>
+
+      <div id="unity-warning"></div>
+      <button id="fullscreen-btn">⛶ Fullscreen</button>
     </div>
-  </div>
 
-  <div id="unity-warning"></div>
+    <script>
+      const canvas        = document.getElementById('unity-canvas');
+      const overlay       = document.getElementById('loading-overlay');
+      const progressFill  = document.getElementById('progress-fill');
+      const statusText    = document.getElementById('loading-status');
+      const warningBanner = document.getElementById('unity-warning');
+      const fullscreenBtn = document.getElementById('fullscreen-btn');
 
-  <div id="unity-footer">
-    <div id="unity-webgl-logo"></div>
-    <div id="unity-fullscreen-button"></div>
-    <div id="unity-build-title">PoppyPlaytime</div>
-  </div>
-</div>
+      const BUILD = "Build";
 
-<script>
-const canvas = document.querySelector("#unity-canvas");
-const loadingBar = document.querySelector("#unity-loading-bar");
-const progressBarFull = document.querySelector("#unity-progress-bar-full");
-const fullscreenButton = document.querySelector("#unity-fullscreen-button");
-const warningBanner = document.querySelector("#unity-warning");
+      const DATA_PARTS = 11;
+      const WASM_PARTS = 2;
+      async function mergeParts(urls, label, onPartDone) {
+        const buffers = [];
+        for (let i = 0; i < urls.length; i++) {
+          statusText.textContent = `Loading ${label} — part ${i + 1} of ${urls.length}…`;
+          const res = await fetch(urls[i]);
+          if (!res.ok) throw new Error(`Failed to fetch ${urls[i]} (${res.status})`);
+          buffers.push(await res.arrayBuffer());
+          if (onPartDone) onPartDone();
+        }
+        const total  = buffers.reduce((s, b) => s + b.byteLength, 0);
+        const merged = new Uint8Array(total);
+        let offset = 0;
+        for (const buf of buffers) { merged.set(new Uint8Array(buf), offset); offset += buf.byteLength; }
+        return URL.createObjectURL(new Blob([merged.buffer], { type: label === 'game code' ? 'application/wasm' : undefined }));
+      }
 
-// Show messages
-function unityShowBanner(msg, type) {
-  const div = document.createElement("div");
-  div.innerHTML = msg;
-  div.style.padding = "10px";
-  div.style.margin = "5px";
-  div.style.background = type === "error" ? "red" : "yellow";
-  warningBanner.appendChild(div);
+      function unityShowBanner(msg, type) {
+        const div = document.createElement('div');
+        div.innerHTML = msg;
+        div.style = type === 'error'
+          ? 'background:red;color:#fff;padding:8px 14px;border-radius:4px;margin:4px 0;'
+          : 'background:#e6b800;color:#000;padding:8px 14px;border-radius:4px;margin:4px 0;';
+        warningBanner.appendChild(div);
+        if (type !== 'error') setTimeout(() => div.remove(), 5000);
+      }
 
-  if (type !== "error") {
-    setTimeout(() => div.remove(), 5000);
-  }
-}
+      async function boot() {
+        try {
+          const totalParts = DATA_PARTS + WASM_PARTS;
+          let partsDone = 0;
+          function onPart() {
+            partsDone++;
+            progressFill.style.width = (partsDone / totalParts * 80) + '%';
+          }
 
-// 🔥 CHANGE THIS if your folder is named differently
-const buildUrl = "./Build";
+          const dataUrls = Array.from({ length: DATA_PARTS }, (_, i) =>
+            `${BUILD}/game.data.part${String(i + 1).padStart(2, '0')}`
+          );
+          const wasmUrls = Array.from({ length: WASM_PARTS }, (_, i) =>
+            `${BUILD}/game.wasm.${String(i).padStart(3, '0')}`
+          );
 
-// File names (must match your files EXACTLY)
-const loaderUrl = buildUrl + "/newfolder.loader.js";
-const frameworkUrl = buildUrl + "/newfolder.framework.js";
+          const [dataBlobUrl, wasmBlobUrl] = await Promise.all([
+            mergeParts(dataUrls, 'game data', onPart),
+            mergeParts(wasmUrls, 'game code', onPart),
+          ]);
 
-// Your split files
-const dataParts = [
-  buildUrl + "/newfolder.data.part3.part1",
-  buildUrl + "/newfolder.data.part3.part2",
-  buildUrl + "/newfolder.data.part3.part3"
-];
+          const _origFetch = window.fetch.bind(window);
+          window.fetch = function(url, ...args) {
+            if (typeof url === 'string') {
+              if (url.includes('game.data'))  return _origFetch(dataBlobUrl, ...args);
+              if (url.includes('game.wasm'))  return _origFetch(wasmBlobUrl, ...args);
+            }
+            return _origFetch(url, ...args);
+          };
 
-const wasmParts = [
-  buildUrl + "/newfolder.wasm.part1",
-  buildUrl + "/newfolder.wasm.part2",
-  buildUrl + "/newfolder.wasm.part3"
-];
+          statusText.textContent = 'Loading engine…';
+          progressFill.style.width = '82%';
+          await new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = `${BUILD}/game.loader.js`;
+            s.onload = resolve;
+            s.onerror = () => reject(new Error('game.loader.js not found'));
+            document.body.appendChild(s);
+          });
 
-// Combine split files
-async function fetchParts(parts) {
-  const buffers = [];
+          progressFill.style.width = '86%';
+          statusText.textContent = 'Starting game…';
 
-  for (let i = 0; i < parts.length; i++) {
-    unityShowBanner(`Loading part ${i+1}/${parts.length}`, "warning");
+          const config = {
+            dataUrl:             `${BUILD}/game.data`,
+            frameworkUrl:        `${BUILD}/game.js`,
+            codeUrl:             `${BUILD}/game.wasm`,
+            streamingAssetsUrl:  'StreamingAssets',
+            companyName:         'SBB Studio',
+            productName:         'PoppyPlaytime',
+            productVersion:      '0.1',
+            showBanner:          unityShowBanner,
+          };
 
-    const res = await fetch(parts[i]);
-    if (!res.ok) {
-      throw new Error("Missing file: " + parts[i]);
-    }
+          const unityInstance = await createUnityInstance(canvas, config, (p) => {
+            progressFill.style.width = (86 + p * 14) + '%';
+          });
 
-    buffers.push(await res.arrayBuffer());
-  }
+          progressFill.style.width = '100%';
+          statusText.textContent = 'Ready!';
+          setTimeout(() => {
+            overlay.classList.add('hidden');
+            unityInstance.SetFullscreen(1);
+          }, 500);
 
-  const totalLength = buffers.reduce((sum, b) => sum + b.byteLength, 0);
-  const combined = new Uint8Array(totalLength);
+          fullscreenBtn.onclick = () => unityInstance.SetFullscreen(1);
 
-  let offset = 0;
-  for (const buf of buffers) {
-    combined.set(new Uint8Array(buf), offset);
-    offset += buf.byteLength;
-  }
+        } catch (err) {
+          statusText.textContent = '⚠ ' + err.message;
+          progressFill.style.background = '#c0392b';
+          console.error(err);
+        }
+      }
 
-  return combined.buffer;
-}
-
-// Load Unity
-async function loadUnity() {
-  try {
-    const [dataBuffer, wasmBuffer] = await Promise.all([
-      fetchParts(dataParts),
-      fetchParts(wasmParts)
-    ]);
-
-    const script = document.createElement("script");
-    script.src = loaderUrl;
+      boot();
+    </script>
+  </body>
+</html>    script.src = loaderUrl;
 
     script.onload = () => {
       createUnityInstance(canvas, {
